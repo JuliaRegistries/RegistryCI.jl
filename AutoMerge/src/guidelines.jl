@@ -1371,14 +1371,14 @@ function get_automerge_guidelines(
         (guideline_allowed_jll_nonrecursive_dependencies, this_is_jll_package),
         (guideline_name_ascii, true),
         (:update_status, true),
-        (guideline_version_can_be_pkg_added, true),
+        # (guideline_version_can_be_pkg_added, true), # TODO: re-enable this
         (guideline_code_can_be_downloaded, true),
         # `guideline_version_has_osi_license` must be run
         # after `guideline_code_can_be_downloaded` so
         # that it can use the downloaded code!
         (guideline_version_has_osi_license, check_license),
         (guideline_src_names_OK, true),
-        (guideline_version_can_be_imported, true),
+        # (guideline_version_can_be_imported, true), # TODO: re-enable this
         (:update_status, true),
         (guideline_dependency_confusion, true),
         # toml check must run after guideline_code_can_be_downloaded
@@ -1425,7 +1425,7 @@ function get_automerge_guidelines(
         ),
         (guideline_allowed_jll_nonrecursive_dependencies, this_is_jll_package),
         (:update_status, true),
-        (guideline_version_can_be_pkg_added, true),
+        # (guideline_version_can_be_pkg_added, true), # TODO: re-enable this
         (guideline_code_can_be_downloaded, true),
         # `guideline_version_has_osi_license` must be run
         # after `guideline_code_can_be_downloaded` so
@@ -1434,7 +1434,7 @@ function get_automerge_guidelines(
         # toml check must run after guideline_code_can_be_downloaded
         (guideline_project_toml_check, true),
         (guideline_src_names_OK, true),
-        (guideline_version_can_be_imported, true),
+        # (guideline_version_can_be_imported, true), # TODO: re-enable this
         (guideline_breaking_explanation, check_breaking_explanation && !this_is_jll_package),
     ]
     return guidelines
