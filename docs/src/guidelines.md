@@ -171,6 +171,19 @@ Doing this has two benefits:
 
 Automerge is disabled for breaking changes where release notes are not provided mentioning "breaking" (or "changelog" if there is a repository file that you prefer to direct users to).
 
+## Stacked pull requests
+
+Registrations that depend on each other can be submitted as a [stack of pull
+requests](https://gh.io/stacks), as BinaryBuilder2 does when it registers several JLL
+packages. In a stack, the bottom pull request targets the registry's default branch and every
+other one targets the head branch of the pull request below it.
+
+Each pull request is checked against the branch it targets, so it sees the registrations below
+it. AutoMerge merges nothing in a stack until every pull request in it meets the criteria
+above. Then it merges the whole stack at once, as one squash commit per pull request; GitHub
+merges either all of the stack or none of it. AutoMerge never merges a pull request that
+targets a branch other than the default branch unless it is in a stack.
+
 ## List of all GitHub PR labels that can influence AutoMerge
 
 AutoMerge reads certain labels on GitHub registration pull requests to influence its decisions.

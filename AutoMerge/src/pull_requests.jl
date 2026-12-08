@@ -132,8 +132,10 @@ function pull_request_build(
     end
 
     registry_master = clone_repo(registry_repo)
-    if !pr_config.master_branch_is_default_branch
-        checkout_branch(registry_master, registry_config.master_branch)
+    # Compare the pull request with the branch it targets. For a stacked pull request, that
+    # branch holds the registrations of the pull requests below it.
+    if pr.base.ref != registry_config.master_branch || !pr_config.master_branch_is_default_branch
+        checkout_branch(registry_master, pr.base.ref)
     end
     data = GitHubAutoMergeData(;
         api,
