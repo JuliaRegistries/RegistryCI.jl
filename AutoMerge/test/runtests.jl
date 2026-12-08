@@ -44,6 +44,11 @@ end
         include("automerge-unit.jl")
     end
 
+    @testset "AutoMerge.jl stack unit tests" begin
+        @info("Running the AutoMerge.jl stack unit tests")
+        include("stacks-unit.jl")
+    end
+
     AUTOMERGE_RUN_INTEGRATION_TESTS =
         get(ENV, "AUTOMERGE_RUN_INTEGRATION_TESTS", "")::String
     if AUTOMERGE_RUN_INTEGRATION_TESTS == "true"

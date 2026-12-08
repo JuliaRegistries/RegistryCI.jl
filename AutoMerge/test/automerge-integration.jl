@@ -356,3 +356,91 @@ tzjdata_commit = "a40557de71721332fe1fb9dd490390b6c6000d11"
         end
     end
 end
+
+@testset "Integration test: a stack of pull requests" begin
+    # A new package and a new version of it, registered as a stack of two pull requests:
+    # `feature_6` registers HelloWorldC_jll v1.0.6+0 on `master_1`, and `feature_7`
+    # registers HelloWorldC_jll v1.0.8+0 on top of it.
+    with_master_branch(templates("master_1"), "master"; GIT=GIT, repo_url=repo_url_with_auth) do master
+        with_feature_branch(templates("feature_6"), master; GIT=GIT, repo_url=repo_url_with_auth) do bottom
+            with_feature_branch(templates("feature_7"), bottom; GIT=GIT, repo_url=repo_url_with_auth) do top
+                prs = map([
+                    (bottom, master, "New package: HelloWorldC_jll v1.0.6+0", hello_world_commit1),
+                    (top, bottom, "New version: HelloWorldC_jll v1.0.8+0", hello_world_commit2),
+                ]) do (head, base, title, commit)
+                    body = """
+                    - Foo: Bar
+                    - Commit: $commit
+                    - Hello: World
+                    """
+                    params = Dict("title" => title, "head" => head, "base" => base, "body" => body)
+                    sleep(1)
+                    return GitHub.create_pull_request(repo; auth=auth, params=params)
+                end
+                GitHub.gh_post_json(
+                    GitHub.DEFAULT_API,
+                    "/repos/$(AUTOMERGE_INTEGRATION_TEST_REPO)/stacks";
+                    auth=auth,
+                    params=Dict("pull_requests" => [pr.number for pr in prs]),
+                )
+                registry_config = AutoMerge.RegistryConfiguration(
+                    registry=AUTOMERGE_INTEGRATION_TEST_REPO,
+                    authorized_authors=String[whoami],
+                    authorized_authors_special_jll_exceptions=String[whoami],
+                    new_package_waiting_minutes=Minute(0),
+                    new_jll_package_waiting_minutes=Minute(0),
+                    new_version_waiting_minutes=Minute(0),
+                    new_jll_version_waiting_minutes=Minute(0),
+                    error_exit_if_automerge_not_applicable=true,
+                    master_branch=master
+                )
+                # Each pull request passes its check, the top one being checked against
+                # the registry with the bottom one merged
+                for pr in prs
+                    pr = wait_pr_compute_mergeability(GitHub.DEFAULT_API, repo, pr; auth=auth)
+                    @test pr.mergeable
+                    sleep(1)
+                    with_pr_merge_commit(pr, repo_url_without_auth; GIT=GIT) do build_dir
+                        withenv(
+                            "AUTOMERGE_GITHUB_TOKEN" => TEST_USER_GITHUB_TOKEN,
+                            "AUTOMERGE_MERGE_TOKEN" => TEST_USER_GITHUB_TOKEN,
+                            "TRAVIS_BRANCH" => master,
+                            "TRAVIS_BUILD_DIR" => build_dir,
+                            "TRAVIS_EVENT_TYPE" => "pull_request",
+                            "TRAVIS_PULL_REQUEST" => string(pr.number),
+                            "TRAVIS_PULL_REQUEST_SHA" => string(AutoMerge.pull_request_head_sha(pr)),
+                            "TRAVIS_REPO_SLUG" => AUTOMERGE_INTEGRATION_TEST_REPO,
+                        ) do
+                            check_pr_config = AutoMerge.CheckPRConfiguration(
+                                master_branch_is_default_branch=false,
+                                point_to_slack=false,
+                                check_license=false,
+                            )
+                            AutoMerge.check_pr(registry_config, check_pr_config)
+                        end
+                    end
+                end
+                # The cron job merges the whole stack
+                withenv(
+                    "AUTOMERGE_GITHUB_TOKEN" => TEST_USER_GITHUB_TOKEN,
+                    "AUTOMERGE_MERGE_TOKEN" => TEST_USER_GITHUB_TOKEN,
+                    "TRAVIS_BRANCH" => master,
+                    "TRAVIS_EVENT_TYPE" => "cron",
+                    "TRAVIS_PULL_REQUEST" => "false",
+                    "TRAVIS_PULL_REQUEST_SHA" => "",
+                    "TRAVIS_REPO_SLUG" => AUTOMERGE_INTEGRATION_TEST_REPO,
+                ) do
+                    sleep(1)
+                    merge_prs_config = AutoMerge.MergePRsConfiguration(
+                        merge_new_packages=true,
+                        merge_new_versions=true
+                    )
+                    AutoMerge.merge_prs(registry_config, merge_prs_config)
+                end
+                for pr in prs
+                    @test GitHub.pull_request(repo, pr.number; auth=auth).merged
+                end
+            end
+        end
+    end
+end

@@ -239,50 +239,108 @@ function cron_or_api_build(
         maybe_create_blocked_label(api, registry_repo; auth=auth)
     end
 
-    # next, get a list of ALL open pull requests on this repository
-    # then, loop through each of them.
+    # next, get a list of ALL open pull requests and of all open stacks of pull requests
+    # on this repository, then loop through each pull request that is in no stack, and
+    # through each stack.
     all_currently_open_pull_requests = my_retry(
         () -> get_all_pull_requests(api, registry_repo, "open"; auth=auth)
     )
     reverse!(all_currently_open_pull_requests)
+    all_stacks = all_current_stacks(api, registry_repo; auth=auth)
+    in_a_stack = Set(n for stack in all_stacks for n in stack.numbers)
+    open_pull_requests = Dict(number(pr) => pr for pr in all_currently_open_pull_requests)
     at_least_one_exception_was_thrown = false
+    function build(pr_or_stack)
+        try
+            my_retry() do
+                cron_or_api_build(
+                    registry_config,
+                    merge_config,
+                    api,
+                    pr_or_stack,
+                    registry_repo;
+                    auth=auth,
+                    whoami=whoami,
+                    all_statuses=all_statuses,
+                    all_check_runs=all_check_runs,
+                )
+            end
+        catch ex
+            at_least_one_exception_was_thrown = true
+            showerror(stderr, ex)
+            Base.show_backtrace(stderr, catch_backtrace())
+            println(stderr)
+        end
+    end
     if isempty(all_currently_open_pull_requests)
         @info("There are no open pull requests.")
-    else
-        for pr in all_currently_open_pull_requests
-            try
-                my_retry() do
-                    cron_or_api_build(
-                        registry_config,
-                        merge_config,
-                        api,
-                        pr,
-                        registry_repo;
-                        auth=auth,
-                        whoami=whoami,
-                        all_statuses=all_statuses,
-                        all_check_runs=all_check_runs,
-                    )
-                end
-            catch ex
-                at_least_one_exception_was_thrown = true
-                showerror(stderr, ex)
-                Base.show_backtrace(stderr, catch_backtrace())
-                println(stderr)
-            end
+    end
+    # Pull requests in no stack, and stacks, are merged only into `master_branch`. A pull
+    # request in no stack that targets another branch, e.g. in a chain of pull requests that
+    # is not linked as a stack, is never merged.
+    for pr in all_currently_open_pull_requests
+        number(pr) in in_a_stack && continue
+        if pr.base.ref != registry_config.master_branch
+            @info("Pull request: $(number(pr)). Decision: do not merge, as it targets `$(pr.base.ref)` and is in no stack.")
+        else
+            build(pr)
         end
-        if at_least_one_exception_was_thrown
-            throw(
-                AutoMergeCronJobError(
-                    "At least one exception was thrown. Check the logs for details."
-                ),
-            )
+    end
+    for stack in all_stacks
+        if stack.base != registry_config.master_branch
+            @info("Stack of $(stack.numbers): Decision: do not merge, as it targets `$(stack.base)`.")
+        elseif all(n -> haskey(open_pull_requests, n), stack.numbers)
+            build([open_pull_requests[n] for n in stack.numbers])
         end
+    end
+    if at_least_one_exception_was_thrown
+        throw(
+            AutoMergeCronJobError(
+                "At least one exception was thrown. Check the logs for details."
+            ),
+        )
     end
     return nothing
 end
 
 function cron_or_api_build(
+    registry_config::RegistryConfiguration,
+    merge_config::MergePRsConfiguration,
+    api::GitHub.GitHubAPI,
+    pr::GitHub.PullRequest,
+    registry_repo::GitHub.Repo;
+    auth::GitHub.Authorization,
+    whoami::String,
+    all_statuses::AbstractVector{<:AbstractString},
+    all_check_runs::AbstractVector{<:AbstractString},
+)
+    sha = merge_decision(
+        registry_config,
+        merge_config,
+        api,
+        pr,
+        registry_repo;
+        auth=auth,
+        whoami=whoami,
+        all_statuses=all_statuses,
+        all_check_runs=all_check_runs,
+    )
+    sha === nothing && return nothing
+    if registry_config.read_only
+        @info "`read_only` mode on; skipping merge"
+    else
+        my_retry(() -> merge!(api, registry_repo, pr, sha; auth=auth))
+    end
+    return nothing
+end
+
+"""
+    merge_decision(registry_config, merge_config, api, pr, registry_repo; auth, whoami, all_statuses, all_check_runs)
+
+Decide whether `pr` meets all the criteria for automerging. Returns the approved head commit
+of `pr` if it does, and `nothing` otherwise.
+"""
+function merge_decision(
     registry_config::RegistryConfiguration,
     merge_config::MergePRsConfiguration,
     api::GitHub.GitHubAPI,
@@ -301,7 +359,7 @@ function cron_or_api_build(
     #       then, get the `automerge/decision` status and make sure it is passing
     #       then, get all of the pull request comments. if there is any comment that is
     #               (1) not by me, and (2) does not contain the text [noblock], then skip
-    #       if all of the above criteria were met, then merge the pull request
+    #       if all of the above criteria were met, then return the approved head commit
     pr_number = number(pr)
     @info("Now examining pull request $(pr_number)")
     pr_author = author_login(pr)
@@ -487,11 +545,7 @@ function cron_or_api_build(
                     "Decision: merge now.",
                 )
             )
-            if registry_config.read_only
-                @info "`read_only` mode on; skipping merge"
-            else
-                my_retry(() -> merge!(api, registry_repo, pr, passed_pr_head_sha; auth=auth))
-            end
+            return String(passed_pr_head_sha)
         else
             @info(
                 string(
@@ -521,11 +575,7 @@ function cron_or_api_build(
                     "Decision: merge now.",
                 )
             )
-            if registry_config.read_only
-                @info "`read_only` mode on; skipping merge"
-            else
-                my_retry(() -> merge!(api, registry_repo, pr, passed_pr_head_sha; auth=auth))
-            end
+            return String(passed_pr_head_sha)
         else
             @info(
                 string(
